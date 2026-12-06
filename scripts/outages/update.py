@@ -1,8 +1,8 @@
 '''Script de mise à jour des données d'indisponibilité de production nucléaire.
 
-Avant de lancer les scripts, il faut s'assurer que (CF README.md) :
-  - Les clés d'API ont été définies (RTE_CLIENT_ID, RTE_CLIENT_SECRET). Sinon, referez vous à download_rte_unavailability.py ou .env.example.
-  - Le dossier des xlsx RTE existe et contient des fichiers.
+Avant de lancer les scripts, il faut s'assurer que (cf README.md) :
+  - Les clés d'API ont été définies dans .env (RTE_CLIENT_ID, RTE_CLIENT_SECRET). Sinon, référez-vous à .env.example.
+  - Le dossier des xlsx RTE (historique 2015-2025) existe et contient des fichiers. L'API complète à partir de 2026.
 
 Après exécution, le programme affiche un résumé avec la taille du CSV final. 
 Le CSV final est mis à jour dans output/indisponibilites_nucleaire_final.csv

@@ -47,6 +47,9 @@ output/plots/
 *.pickle
 *.parquet
 
+# CSV bruts téléchargés depuis l'API RTE (production : environ 500 Mo)
+indisponibilites_nucleaires_rte.csv
+production_nucleaire_rte.csv
+
 # Secrets
 .env
-indisponibilites_nucleaires_rte.csv

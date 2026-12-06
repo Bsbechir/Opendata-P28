@@ -1,16 +1,13 @@
-''' Ce script permet de regrouper les 2 sources de données d'indisponibilités de production nucléaire dans un seul CSV.
- On prend les données d'indisponibilité de production nucléaire de RTE via les fichiers xlsx et de l'API RTE (csv) via un script présent sur ce git (csv). 
- On les nettoie et on les fusionne dans un seul fichier CSV final.
- Le fichier final peut etre ensuite utilisé pour faire des analyses ou des visualisations sur les indisponibilités de production nucléaire en France.
- 
- Attention : ce script suppose que les données d'indisponibilité de production nucléaire ont déjà été téléchargées en : 
- 1: Exécutant le scripts download_rte_unavailability.py.Ce script télécharge les données d'indisponibilité de production nucléaire de RTE via leur API et les sauvegarde dans un fichier CSV. 
- 2: En ayant les fichiers xlsx de RTE déjà présents dans le dossier spécifié "~/_energy_public_data/24_RTE/DonneesIndisponibilitesProduction" sur votre ordinateur. 
- 
- Si ces données ne sont pas présentes, ce script ne pourra pas fonctionner correctement. Assurez-vous d'avoir exécuté les scripts de téléchargement et d'avoir les fichiers nécessaires avant de lancer ce script.
+''' Ce script regroupe les 2 sources de données d'indisponibilités de production nucléaire dans un seul CSV :
+  - les fichiers xlsx exportés du portail RTE, qui couvrent l'historique de 2015 à 2025 ;
+  - le CSV obtenu avec l'API RTE par download_rte_unavailability.py, qui complète à partir de 2026.
+ On les nettoie et on les fusionne dans un seul fichier CSV final, utilisable pour des analyses ou des visualisations.
 
- Après avoir exécuté ce script, vous trouverez le fichier CSV final dans le dossier output du projet, avec le nom indisponibilites_nucleaire_final.csv.
- Ce fichier contiendra toutes les données d'indisponibilité de production nucléaire fusionnées et nettoyées, prêtes à être utilisées.'''
+ Attention : avant de lancer ce script il faut :
+  1: avoir exécuté download_rte_unavailability.py (fichier scripts/outages/indisponibilites_nucleaires_rte.csv) ;
+  2: avoir les fichiers xlsx de RTE dans le dossier "~/_energy_public_data/24_RTE/DonneesIndisponibilitesProduction" (cf README.md).
+
+ Le fichier CSV final est écrit dans output/indisponibilites_nucleaire_final.csv'''
 
 import pandas as pd
 import os
@@ -72,13 +69,13 @@ for col in df_rte.columns:
         rename_map[col] = "outage_cause" # On crée ainsi un dictionnaire de renommage pour les colonnes du DataFrame de RTE.
 
 df_rte = df_rte.rename(columns=rename_map) #On utilise le dictionnaire de renommage 
-df_rte["creation_dt (UTC)"] = df_rte["publication_dt (UTC)"] # On crée lacolonne "creation_dt (UTC)" à partir de la colonne "publication_dt (UTC)". Cela nous permet de garder une trace de la date de création des données d'indisponibilité de production nucléaire, ce qui nous est utile pour l'analyse et le suivi des données au fil du temps
+df_rte["creation_dt (UTC)"] = df_rte["publication_dt (UTC)"] # Les xlsx n'ont pas de date de création, on reprend la date de publication pour avoir les mêmes colonnes que l'API
 df_rte["source"] = "RTE" # Nos données viennent de RTE
 
 df_rte = df_rte[df_rte["production_source"] == "Nucléaire"].copy() # On filtre les données pour ne garder que celles qui concernent le nucléaire.
 print(f"RTE nucléaire : {len(df_rte)} lignes")
 
-# Enfin on recupere le csv obtenu avec l'API RTE
+# Ensuite on récupère le CSV obtenu avec l'API RTE
 print("\nChargement RTE API...")
 rte_api_path = os.path.join(BASE_DIR, "scripts", "outages", "indisponibilites_nucleaires_rte.csv")
 df_rte_api = pd.read_csv(rte_api_path, sep=",", low_memory=False)
@@ -98,7 +95,7 @@ df_rte_api = df_rte_api.rename(columns={
     "reason":                                  "outage_cause",
     "event_status":                            "outage_status",
 }) 
-# On renomme les colonnes du DataFrame de l'API RTE pour les faire correspondre au format que nous utilisons dans le fichier final. Cela facilite la fusion des données de l'API RTE avec celles de RTE et d'ENTSO-E.
+# On renomme les colonnes de l'API RTE pour qu'elles aient les mêmes noms que celles des xlsx, ce qui permet de fusionner les deux sources.
 
 df_rte_api["production_source"] = "nuclear"
 df_rte_api["map_code"] = "FR"
@@ -129,7 +126,7 @@ for col in ["publication_dt (UTC)", "outage_begin_dt (UTC)", "outage_end_dt (UTC
 df_rte_api["source"] = "RTE_API"
 print(f"RTE API nucléaire : {len(df_rte_api)} lignes")
 
-#On remet tout les colonnes dans le même ordre avant de concatener
+# On remet toutes les colonnes dans le même ordre avant de concaténer
 
 colonnes_finales = [
     "publication_id",
@@ -177,7 +174,7 @@ df_final["production_source"] = "nuclear"
 df_final["map_code"]          = "FR"
 
 df_final["unit_name"]     = df_final["unit_name"].str.strip().str.strip('"') # On nettoie les noms des unités de production en supprimant les espaces superflus et les guillemets
-df_final["producer_name"] = df_final["producer_name"].str.strip().str.strip('"')# On nettoie les noms des producteurs(ici il y a que EDF) de la même manière que pour les unités de production.
+df_final["producer_name"] = df_final["producer_name"].str.strip().str.strip('"') # Même nettoyage pour les noms des producteurs (ici il n'y a qu'EDF)
 
 for col in ["publication_dt (UTC)", "outage_begin_dt (UTC)", "outage_end_dt (UTC)", "creation_dt (UTC)"]:
     df_final[col] = pd.to_datetime(df_final[col], utc=True, errors="coerce")
@@ -186,7 +183,7 @@ for col in ["publication_dt (UTC)", "outage_begin_dt (UTC)", "outage_end_dt (UTC
 df_final = df_final.sort_values(["publication_id", "version"], ascending=[True, False])
 df_final = df_final.drop_duplicates(subset=["publication_id", "version"], keep="first") #On garde la ligne avec la version la plus récente
 
-# Parfois le même arret est present dans plusieurs sources
+# Parfois le même arrêt est présent dans les deux sources (xlsx et API)
 # On choisit de garder RTE xlsx en premier car c'est la source la plus lisible ici
 
 #Les commandes suivantes ont été suggérées par l'IA pour créer des clés de déduplication basées sur le nom de l'unité de production, la date de début de l'arrêt et le type d'arrêt. En attribuant une priorité (RTE xlsx > RTE API ) et en triant les données en conséquence, on peut ensuite supprimer les doublons en ne gardant que la ligne la plus prioritaire pour chaque arrêt.

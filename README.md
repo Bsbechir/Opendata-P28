@@ -1,7 +1,9 @@
-# Etude des indisponibilités du parc nucléaire français
+# Etude des indisponibilités et de la production du parc nucléaire français
 
 ## Préambule 
-Ce dépôt git est le résultat d'un projet effectué par des étudiants de CentraleSupélec dans le cadre de l'enseignement Pôle Projet de l'école et en partenariat avec l'entreprise EDF. Ce travail s'effectue au sein du pôle 17 " Nouveaux Concepts Énergétiques" et a pour but d'étudier la disponibilité du parc nucléaire français. Ce git constitue la première partie de ce travail.
+Ce dépôt git est le résultat d'un projet effectué par des étudiants de CentraleSupélec dans le cadre de l'enseignement Pôle Projet de l'école et en partenariat avec l'entreprise EDF. Ce travail s'effectue au sein du pôle 17 " Nouveaux Concepts Énergétiques" et a pour but d'étudier la disponibilité du parc nucléaire français. Ce git constitue la partie données de ce travail :
+- au semestre 6 : les indisponibilités des réacteurs (`scripts/outages/`) ;
+- au semestre 7 : la production réelle de chaque réacteur (`scripts/production/`), pour comparer ce qu'un réacteur peut produire et ce qu'il produit vraiment.
 
 Nous avons construit ce travail à partir d'un repo Git fourni par l'entreprise EDF:
 [cre-dev/pub-data-visualization](https://github.com/cre-dev/pub-data-visualization)
@@ -18,10 +20,11 @@ Dans le cadre de notre projet, ce fichier CSV est publié sur l'Open-Data d'EDF.
 
 Note importante: Ce projet s'appuie sur le cadre réglementaire européen REMIT (Regulation on Wholesale Energy Market Integrity and Transparency), qui impose aux exploitants une transparence totale et immédiate sur les indisponibilités de production afin de garantir l'intégrité des marchés de l'énergie et d'éviter toute asymétrie d'information.
 
-| Source | Méthode | Script | Obligation légale |
-|---|---|---|---|
-| RTE (fichiers xlsx) | Manuel (services-rte.com) | Lu par `generate_csv_final.py` | Code de l'Énergie : Publication historique des données de marché |
-| RTE API | Automatique (API REST) | `download_rte_unavailability.py` | Règlement REMIT : Obligation de transparence immédiate sur les informations privilégiées |
+| Source | Méthode | Période | Script | Obligation légale |
+|---|---|---|---|---|
+| RTE indisponibilités (fichiers xlsx) | Manuel (portail RTE) | 2015 à 2025 | Lu par `generate_csv_final.py` | Code de l'Énergie : Publication historique des données de marché |
+| RTE API Unavailability Additional Information | Automatique (API REST) | à partir de 2026 | `download_rte_unavailability.py` | Règlement REMIT : Obligation de transparence immédiate sur les informations privilégiées |
+| RTE API Actual Generation (production par groupe) | Automatique (API REST) | 2015 à aujourd'hui | `download_rte_production.py` | Publication de la production réalisée par groupe de production |
 
 
 ### Pourquoi prendre RTE comme source ?
@@ -33,7 +36,7 @@ Obligation Miroir : En vertu du règlement REMIT, toute indisponibilité de prod
 
 **Fichier** : `output/indisponibilites_nucleaire_final.csv`
 
-**Ordre de grandeur** : environ 110 000 lignes avant les derniers nettoyages, 58 reacteurs, 3 sources au depart. Le nombre final peut changer si on relance les scripts avec de nouvelles données.
+**Ordre de grandeur** : environ 17 000 déclarations, 59 réacteurs, 2 sources (xlsx pour 2015-2025, API RTE à partir de 2026). Le nombre final change quand on relance les scripts avec de nouvelles données.
 
 Voici la description des colonnes présentes sur le CSV :
 
@@ -58,8 +61,10 @@ Voici la description des colonnes présentes sur le CSV :
 ### Limites connues de nos sources
 
 - La déduplication cross-source reste approximative : on compare surtout le réacteur, le jour de début et le type d'arrêt
-- Période : janvier 2015 à aujourd'hui selon les fichiers disponibles
-- Le statut `DISMISSED` (62 lignes RTE API) n'est pas traduit en français
+- Période : janvier 2015 à aujourd'hui (xlsx jusqu'à fin 2025, puis API)
+- Le statut `DISMISSED` (source RTE API) n'est pas traduit en français
+- Le CSV garde toutes les versions de chaque déclaration. Dans `publication_id`, la fin `_002`, `_003`... correspond à la version : pour avoir l'état le plus récent d'un arrêt, il faut retirer ce suffixe (et le préfixe `EC` des lignes venant de l'API) puis garder la version la plus haute
+- L'API RTE renvoie au plus 1000 déclarations par appel : `download_rte_unavailability.py` découpe donc chaque mois en blocs de 7 jours
 
 ## Prérequis techniques
 
@@ -81,16 +86,16 @@ pip install -r requirements.txt
 
 Certaines données historiques ne sont pas disponibles via API et doivent être récupérées manuellement.
 
-Les fichiers `.xlsx` contiennent l'historique des indisponibilités déclarées par les producteurs
-Comme l'importation de l'ensemble des données depuis 2015 est trop lourde pour le site on s'y prend en 2 fois (La première fois on prend les données provenant du `2015-01-01` au `2019-12-31`, puis la deuxième fois on prend du `2020-01-01` à aujourd'hui). Voici les étapes détaillées de la procédure:
+Les fichiers `.xlsx` contiennent l'historique des indisponibilités déclarées par les producteurs, de 2015 à fin 2025. À partir de 2026, les données viennent de l'API RTE (`download_rte_unavailability.py`).
+L'export de toute la période d'un coup est trop lourd pour le portail : nous avons exporté un fichier par année, de 2015 à 2025. Voici les étapes détaillées de la procédure :
 
 1. **Accéder au portail** : Allez sur le portail IIP de RTE : [https://iip.cloud-rte-france.com/production-unavailability](https://iip.cloud-rte-france.com/production-unavailability)
 2. **Inscription / Connexion** : Si vous n'avez pas de compte, cliquez sur "S'inscrire" et créez-en un (*Note : la validation peut prendre quelques jours*).
-3. **Navigation** : Une fois connecté, vous arrivez sur la page *Pourvoirie / Production unavailability*.
-> **Attention**: A répeter 2 fois les étapes 4 à 7, on exporte 2 fichiers en tout.
+3. **Navigation** : Une fois connecté, vous arrivez sur la page *Production unavailability*.
+> **Attention** : répétez les étapes 4 à 7 pour chaque année, de 2015 à 2025.
 4. **Filtrer les données** : Cliquez sur "More filters" puis sélectionnez :
    * **Fuel type** : `Nuclear`
-   * **Period** : La première fois on prend du `2015-01-01` à `2019-12-31`, puis la deuxième fois on prend du `2020-01-01` à aujourd'hui.
+   * **Period** : du 1er janvier au 31 décembre de l'année voulue.
 5. **Exporter** : Cliquez sur **Search** puis sur **Export** (bouton en haut à droite du tableau).
 6. **Télécharger** : Téléchargez le fichier `.xlsx` généré.
 7. **Organiser les fichiers** : Placez le ou les fichiers téléchargés dans le dossier dédié. 
@@ -105,7 +110,7 @@ mkdir -p ~/_energy_public_data/24_RTE/DonneesIndisponibilitesProduction/
 mv ~/Downloads/nom_du_fichier_rte.xlsx ~/_energy_public_data/24_RTE/DonneesIndisponibilitesProduction/
 ```
 
-Note : Le script generate_csv_final.py lit automatiquement tous les fichiers .xlsx présents dans ce dossier. Vous pouvez donc y stocker plusieurs fichiers couvrant des périodes différentes. Nous, nous avons pris une période spécifique mais vous pouvez bien entendu prendre n'importe quelle période.
+Note : Le script generate_csv_final.py lit automatiquement tous les fichiers .xlsx présents dans ce dossier. Vous pouvez donc y stocker plusieurs fichiers couvrant des périodes différentes. Si vous ajoutez des xlsx pour 2026 ou après, il faut changer `annee_debut` en haut de `download_rte_unavailability.py` pour que l'API reprenne là où les xlsx s'arrêtent.
 
 
 ### Prérequis : Configuration des clés API
@@ -125,12 +130,13 @@ L'accès aux données de RTE est gratuit, mais nécessite la création d'une "Ap
    * Dans l'onglet **Mes applications**, cliquez sur le bouton **Créer une application**.
    * Donnez-lui un nom (par exemple : `Analyse-Indisponibilites`) et une description rapide, puis validez.
 
-3. **S'abonner à l'API** :
+3. **S'abonner aux 2 API** (la même application sert pour les indisponibilités et pour la production) :
    * Allez dans le **Catalogue d'APIs** (accessible depuis le menu du haut).
-   * Recherchez l'API **Unavailability Additional Information** (généralement dans la catégorie *Production* ou *Génération*). 
+   * Recherchez l'API **Unavailability Additional Information** (catégorie *Production* ou *Génération*).
    * *Lien direct vers le catalogue : [API Unavailability v7.0](https://data.rte-france.com/catalog/-/api/generation/Unavailability-Additional-Information/v7.0).*
    * Cliquez sur le bouton **S'abonner** (ou *Subscribe*).
    * Dans la liste déroulante, sélectionnez l'application que vous venez de créer (`Analyse-Indisponibilites`) et validez. L'accès est validé immédiatement.
+   * Faites de même pour l'API **Actual Generation** (production réalisée par groupe de production), avec la même application.
 
 4. **Récupérer vos identifiants** :
    * Retournez dans **Mon Espace** > **Mes applications**.
@@ -181,12 +187,22 @@ RTE_CLIENT_SECRET=votre_client_secret_ici
 *Note importante*: Selon la configuration de votre système et si vous n'utilisez pas d'environnement virtuel, il se peut que vous deviez remplacer la commande python3 par python (notamment sous Windows).
 
 ```bash
-# Pour obtenir le fichier CSV vous pouvez lancer:
+# Pour obtenir le CSV des indisponibilités vous pouvez lancer:
 python3 scripts/outages/update.py
 
 # Sinon on peut toujours relancer les étapes une par une:
 python3 scripts/outages/download_rte_unavailability.py
 python3 scripts/outages/generate_csv_final.py
+
+# Pour obtenir les CSV de production réelle (environ 35 min, voir la section Production réelle des réacteurs):
+python3 scripts/production/update_production.py
+
+# Ou étape par étape:
+python3 scripts/production/download_rte_production.py
+python3 scripts/production/generate_csv_production.py
+
+# Contrôle de cohérence production / indisponibilités (après les deux mises à jour):
+python3 scripts/production/controle_coherence.py
 
 # Nous avons de plus gardé et reconfiguré une visualisation présente sur le Git de La CRE vous devez exécuter ces fichiers après avoir obtenu le CSV.
 
@@ -196,17 +212,53 @@ python3 scripts/outages/main_incremental_programs.py --site GRAVELINES --annee-m
 python3 scripts/outages/main_incremental_programs.py --all
 ```
 
+## Production réelle des réacteurs
+
+**Source** : API RTE **Actual Generation**, ressource `actual_generations_per_unit` (production nette injectée, au pas horaire, par groupe de production). On garde uniquement les groupes nucléaires.
+
+**Méthode** : on reprend la démarche des indisponibilités, avec trois scripts dans `scripts/production/` :
+1. `download_rte_production.py` télécharge la production mois par mois, en blocs de 7 jours (RTE refuse plus de 7 jours par appel), et écrit le CSV brut `scripts/production/production_nucleaire_rte.csv` (environ 6 millions de lignes, 500 Mo, non versionné).
+2. `generate_csv_production.py` nettoie ce CSV : dates en UTC au pas horaire, noms RTE rapprochés des 59 noms du CSV des indisponibilités, valeurs aberrantes retirées, une valeur par réacteur et par heure.
+3. `update_production.py` vérifie les prérequis et lance les deux scripts dans l'ordre.
+
+**Fichiers produits** (dans `output/`) :
+
+| Fichier | Colonnes | Contenu |
+|---|---|---|
+| `production_nucleaire.csv` | `unit_name`, `datetime_utc`, `production_mw` | Production horaire de chaque réacteur depuis 2015 (environ 6 millions de lignes, 220 Mo) |
+| `production_annuelle.csv` | `unit_name`, `annee`, `production_gwh` | Production de chaque réacteur par année (année en heure de Paris) |
+| `correspondance_production.csv` | `unit_name`, `nom_rte_production`, `eic_code_rte` | Lien entre nos noms de réacteurs et les noms / codes EIC de RTE |
+| `controle_production_ecarts.csv` | `unit_name`, `type_ecart`, `debut_utc`, `fin_utc`, `nb_heures`, ... | Ecarts entre production et indisponibilités déclarées (voir plus bas) |
+
+> **Attention** : `production_nucleaire.csv` dépasse la taille autorisée par GitHub (100 Mo). Il n'est pas versionné : il faut le régénérer avec `update_production.py`.
+
+**Contrôle de cohérence** : `controle_coherence.py` calcule pour chaque réacteur et chaque heure la puissance disponible déclarée (minimum des arrêts en cours, sinon la puissance nominale) et repère deux types d'écarts d'au moins 3 h de suite :
+- `arret_complet_mais_production` : arrêt complet déclaré mais production supérieure à 50 MW ;
+- `production_au_dessus_dispo` : production supérieure à la dispo déclarée + 30 MW.
+
+### Limites connues de la production
+
+- La production peut être un peu négative quand un réacteur est arrêté (il consomme de l'électricité) : ces valeurs sont gardées.
+- RTE publie quelques pics isolés impossibles (jusqu'à 32 000 MW sur une heure) : on retire les valeurs en dehors de -200 / 1700 MW (environ 300 valeurs sur 6 millions).
+- Il manque quelques heures chez RTE (au plus 2 % pour un réacteur), par exemple l'heure en double du changement d'heure d'octobre.
+- Fessenheim 1 et 2 n'ont de la production que jusqu'en 2020 (arrêt définitif), Flamanville 3 qu'à partir de 2024.
+
 ## Structure du repo git 
 Vous trouverez en haut de chaque script une description précise de ce qu'il fait. 
 ```
 Opendata-P28/
 ├── scripts/outages/ 
-│   ├── download_rte_unavailability.py      # Récupère les données via l'API RTE
-│   ├── generate_csv_final.py               # Fusionne les 2 sources et génère le CSV 
+│   ├── download_rte_unavailability.py      # Récupère les indisponibilités via l'API RTE (à partir de 2026)
+│   ├── generate_csv_final.py               # Fusionne les xlsx et l'API et génère le CSV
 │   ├── update.py                           # Lance les scripts dans l'ordre avec les dernières modifications
 │   └── main_incremental_programs.py        # Quelques simulations et graphiques sur des données specifiques à un réacteur ou un site de production
+├── scripts/production/
+│   ├── download_rte_production.py          # Récupère la production de chaque réacteur via l'API RTE
+│   ├── generate_csv_production.py          # Nettoie la production et génère les CSV
+│   ├── update_production.py                # Lance les deux scripts dans l'ordre
+│   └── controle_coherence.py               # Compare la production et les indisponibilités déclarées
 ├── output/
-│   └── (CSV génerés par les script)
+│   └── (CSV générés par les scripts)
 ├── .env.example
 ├── requirements.txt
 └── README.md
@@ -217,7 +269,8 @@ Opendata-P28/
 
 | Rôle | Nom |
 |---|---|
-| Equipe en charge de la récupération des données d'indisponibilités| Bechir Bechir, Valentin Lavigne |
+| Equipe en charge de la récupération des données d'indisponibilités (S6) | Bechir Bechir, Valentin Lavigne |
+| Equipe en charge de la production réelle des réacteurs (S7) | Bechir Bechir, Antônio |
 | Equipe en charge du site Internet contenant les visualisations | Oumar El_Hadj Amadou, Corentin Prizzon|
 | Encadrement du projet | EDF, CentraleSupelec |
 | Repo d'origine | [cre-dev/pub-data-visualization](https://github.com/cre-dev/pub-data-visualization) |

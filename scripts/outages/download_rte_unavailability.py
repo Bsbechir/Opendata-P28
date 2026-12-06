@@ -1,17 +1,15 @@
 '''Ce fichier récupère les données d'indisponibilités depuis l'API RTE
-Attention : Il faut mettre RTE_CLIENT_ID et RTE_CLIENT_SECRET dans l'environnement avant de lancer ce script (cf README.md)
-Lancez :
-   export RTE_CLIENT_ID='votre_id'
-   export RTE_CLIENT_SECRET='votre_secret'
-Le script rend un CSV avec les données d'indisponibilité de production nucléaire en France de 2015 à 2025, sauvegardé dans output/indisponibilites_nucleaires_rte.csv
+Attention : Il faut mettre RTE_CLIENT_ID et RTE_CLIENT_SECRET dans le fichier .env à la racine du projet avant de lancer ce script (cf README.md et .env.example)
+L'historique de 2015 à 2025 vient des fichiers xlsx du portail RTE (lus par generate_csv_final.py). Ce script complète avec l'API à partir de 2026, là où les xlsx s'arrêtent.
+Le script rend un CSV avec les données d'indisponibilité de production nucléaire, sauvegardé dans scripts/outages/indisponibilites_nucleaires_rte.csv
 '''
 import requests
 import base64
-import json
 import csv
 import time
 import os
 import sys
+from datetime import datetime, timedelta
 env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".env") # On cherche un fichier .env à la racine du projet pour charger les variables d'environnement. 
 # Si ce fichier existe, on lit chaque ligne et on ajoute les variables d'environnement définies dans ce fichier à l'environnement d'exécution du script. 
 # Cela permet de stocker les identifiants de manière sécurisée et de ne pas les inclure directement dans le code source. Le format attendu du fichier .env est une ligne par variable, avec le format KEY=VALUE, et les lignes commençant par # sont considérées comme des commentaires.
@@ -33,8 +31,9 @@ if not client_id or not client_secret:
 url_base = "https://digital.iservices.rte-france.com"
 url_api = f"{url_base}/open_api/unavailability_additional_information/v7/generation_unavailabilities"
 
-annee_debut = 2015
-annee_fin = 2026
+annee_debut = 2026 # Les xlsx couvrent 2015 à 2025, l'API prend le relais à partir de 2026
+annee_fin = datetime.now().year # On va jusqu'à l'année en cours
+nb_jours_bloc = 7 # RTE renvoie au plus 1000 déclarations par appel (code 206). Un mois entier dépasse souvent cette limite, une semaine non
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 fichier_csv = os.path.join(SCRIPT_DIR, "indisponibilites_nucleaires_rte.csv")
@@ -74,36 +73,53 @@ def get_token():
     return r.json()["access_token"]
 
 
-def download_month(token, year, month):
+def download_block(token, debut, fin):
     """
-    Prépare les paramètres de requête pour télécharger les données 
-    d'un mois complet auprès d'une API (format UTC).
+    Télécharge les déclarations d'indisponibilité entre deux dates (7 jours au plus, format UTC).
     """
-    start = f"{year}-{month:02d}-01T00:00:00Z" # Génère la date de début : 1er jour du mois à 00:00:00 UTC,:02d permet d'avoir un formatage du moissur deux chiffres (ex: 2025-01 au lieu de 2025-1)
-    if month == 12:
-        end = f"{year+1}-01-01T00:00:00Z" # Si on est en décembre, la fin est le 1er janvier de l'année suivante
-    else:
-        end = f"{year}-{month+1:02d}-01T00:00:00Z" # Sinon, la fin est le 1er jour du mois suivant
-
-    headers = {"Authorization": f"Bearer {token}"} # On prends le token récupéré précédemment.
+    headers = {"Authorization": f"Bearer {token}"} # On prend le token récupéré précédemment.
     params = {
-        "start_date": start,
-        "end_date": end,
+        "start_date": debut.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "end_date": fin.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     proxies = get_proxy_config()
-    r = requests.get(url_api, headers=headers, params=params, proxies=proxies) # On envoie une requête GET à l'API pour télécharger les données d'indisponibilité pour le mois spécifié. Les paramètres de la requête incluent les dates de début et de fin, et l'en-tête d'autorisation avec le token d'accès.
+    r = requests.get(url_api, headers=headers, params=params, proxies=proxies)
 
-    if r.status_code in [200, 206]: # Dans le cas d'une authentification réussie
-        data = r.json() # On récupère la liste des données d'indisponibilités. 
-        unavails = data.get("generation_unavailabilities", [])
-        return unavails
+    if r.status_code == 206: # Réponse partielle : RTE a coupé à 1000 déclarations, il en manque peut-être
+        print(f"(attention: reponse partielle du {debut.date()} au {fin.date()})", end=" ", flush=True)
+    if r.status_code in [200, 206]:
+        data = r.json() # On récupère la liste des données d'indisponibilités.
+        return data.get("generation_unavailabilities", [])
     elif r.status_code == 401:
         return "TOKEN_EXPIRED" # Le token a expiré, il faut le renouveler
     elif r.status_code == 404:
-        return [] #404 signifie qu'il n'y a pas de données pour cette période, on retourne une liste vide
+        return [] # Pas de données pour cette période
     else:
         print(f"  Erreur {r.status_code}: {r.text[:200]}")
         return []
+
+
+def download_month(token, year, month):
+    """
+    Télécharge un mois complet en le découpant en blocs de 7 jours.
+    """
+    debut_mois = datetime(year, month, 1)
+    if month == 12:
+        fin_mois = datetime(year + 1, 1, 1) # En décembre, la fin est le 1er janvier de l'année suivante
+    else:
+        fin_mois = datetime(year, month + 1, 1)
+
+    unavails = []
+    debut = debut_mois
+    while debut < fin_mois:
+        fin = min(debut + timedelta(days=nb_jours_bloc), fin_mois)
+        result = download_block(token, debut, fin)
+        if result == "TOKEN_EXPIRED":
+            return "TOKEN_EXPIRED" # On laisse main() renouveler le token et relancer le mois
+        unavails += result # Une déclaration longue peut revenir dans plusieurs blocs : les doublons sont retirés dans generate_csv_final.py
+        debut = fin
+        time.sleep(1) # Un temps d'arrêt pour ne pas surcharger l'API
+    return unavails
 
 
 def filter_nuclear(unavails):
@@ -147,7 +163,7 @@ def main():
 
     token = get_token()
     if not token: #Pas d'autorisation pour obtenir le token, on ne peut pas continuer
-        print("Impossible d'obtenir le token. Veuillez vérifiez vos identifiants.")
+        print("Impossible d'obtenir le token. Veuillez vérifier vos identifiants.")
         return
 
     print("Token OK\n")
@@ -158,6 +174,9 @@ def main():
 
     for year in range(annee_debut, annee_fin + 1):
         for month in range(1, 13):
+            if datetime(year, month, 1) > datetime.now():
+                break # Mois dans le futur, on s'arrête
+
             print(f"  {year}-{month:02d}...", end=" ", flush=True)
 
             result = download_month(token, year, month)# On télécharge les données d'indisponibilité pour le mois en cours.
@@ -182,15 +201,12 @@ def main():
 
             print(f"{len(result)} brut -> {len(nuclear)} nucleaire")
 
-            # Un temps d'arrêt pour ne pas surcharger l'API avec trop de requêtes à la suite.
-            time.sleep(3)
-
     print("\n---")
     print(f"Total brut: {total_brut}")
     print(f"Total nucleaire: {total_nuclear}")
     print("---")
 
-    if all_rows: # Si on a récupéré des données, on les écrit dans un fichier CSV. Le nom du fichier est défini par la variable OUTPUT_CSV.
+    if all_rows: # Si on a récupéré des données, on les écrit dans le fichier CSV défini par la variable fichier_csv.
         fieldnames = list(all_rows[0].keys())
         with open(fichier_csv, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames)
