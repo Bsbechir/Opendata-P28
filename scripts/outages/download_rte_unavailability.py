@@ -34,6 +34,7 @@ url_api = f"{url_base}/open_api/unavailability_additional_information/v7/generat
 annee_debut = 2026 # Les xlsx couvrent 2015 à 2025, l'API prend le relais à partir de 2026
 annee_fin = datetime.now().year # On va jusqu'à l'année en cours
 nb_jours_bloc = 7 # RTE renvoie au plus 1000 déclarations par appel (code 206). Un mois entier dépasse souvent cette limite, une semaine non
+delai_max = 60 # secondes : si RTE ne répond pas, on s'arrête au lieu d'attendre sans fin
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 fichier_csv = os.path.join(SCRIPT_DIR, "indisponibilites_nucleaires_rte.csv")
@@ -66,7 +67,8 @@ def get_token():
     r = requests.post(
         f"{url_base}/token/oauth/",
         headers={"Authorization": f"Basic {credentials}"},
-        proxies=proxies ) # On envoie une requête POST pour obtenir le token d'accès auprès du serveur d'authentification. L'URL et les paramètres sont spécifiques à l'API RTE.
+        proxies=proxies,
+        timeout=delai_max ) # On envoie une requête POST pour obtenir le token d'accès auprès du serveur d'authentification. L'URL et les paramètres sont spécifiques à l'API RTE.
     if r.status_code != 200:
         print(f"Erreur token: {r.status_code} {r.text}") #La requête n'est pas acceptée
         return None
@@ -83,7 +85,7 @@ def download_block(token, debut, fin):
         "end_date": fin.strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     proxies = get_proxy_config()
-    r = requests.get(url_api, headers=headers, params=params, proxies=proxies)
+    r = requests.get(url_api, headers=headers, params=params, proxies=proxies, timeout=delai_max)
 
     if r.status_code == 206: # Réponse partielle : RTE a coupé à 1000 déclarations, il en manque peut-être
         print(f"(attention: reponse partielle du {debut.date()} au {fin.date()})", end=" ", flush=True)
@@ -164,7 +166,7 @@ def main():
     token = get_token()
     if not token: #Pas d'autorisation pour obtenir le token, on ne peut pas continuer
         print("Impossible d'obtenir le token. Veuillez vérifier vos identifiants.")
-        return
+        sys.exit(1) # Code d'erreur : le script de mise à jour s'arrête au lieu de continuer avec l'ancien CSV
 
     print("Token OK\n")
 
@@ -186,11 +188,11 @@ def main():
                 token = get_token()# Si le token a expiré, on tente de le renouveler une fois.
                 if not token:
                     print("ERREUR: impossible de renouveler le token")
-                    return
+                    sys.exit(1) # Rien n'est écrit, l'ancien CSV est gardé
                 result = download_month(token, year, month)
                 if result == "TOKEN_EXPIRED":
                     print("ERREUR persistante")
-                    continue # Si le token continue à être refusé même après renouvellement, on passe au mois suivant sans traiter les données de ce mois.
+                    sys.exit(1) # Si le token est refusé même après renouvellement, on s'arrête : il manquerait un mois dans le CSV
 
             nuclear = filter_nuclear(result)
             total_brut += len(result)
@@ -216,6 +218,7 @@ def main():
         print(f"Nombre de lignes: {len(all_rows)}")
     else:
         print("\nAucune donnée n'a été récupérée.")
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()

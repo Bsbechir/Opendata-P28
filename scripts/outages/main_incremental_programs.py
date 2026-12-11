@@ -25,6 +25,7 @@ def load_data():
     df = pd.read_csv(CSV_PATH, sep=";", low_memory=False) # On charge le fichier CSV final dans un DataFrame pandas. Le séparateur est ';' et low_memory=False permet de charger les données plus rapidement en utilisant plus de mémoire.
     df["outage_begin_dt (UTC)"] = pd.to_datetime(df["outage_begin_dt (UTC)"], utc=True)
     df["outage_end_dt (UTC)"]   = pd.to_datetime(df["outage_end_dt (UTC)"], utc=True) # On convertit les colonnes de date de début et de fin des arrêts en format datetime avec timezone UTC. Cela nous permettra de faire des calculs de durée et de filtrer les données par date plus facilement.
+    df = df[~df["outage_status"].isin(["Annulé", "DISMISSED"])].copy() # On enlève les arrêts annulés ou rejetés, qui n'ont pas eu lieu. On garde "Inactif" : l'arrêt est terminé mais il a bien eu lieu.
     return df
 
 
@@ -50,14 +51,14 @@ def plot_centrale(df, unit_name, year_min=None, year_max=None, save_path=None):
     '''Affiche un graphique des arrêts pour un réacteur donné, avec des couleurs différentes pour les arrêts planifiés et fortuits. On peut aussi filtrer les arrêts par année minimum et maximum'''
     
     df_unit = df[df["unit_name"] == unit_name].copy() # On filtre les données pour ne garder que les arrêts correspondant au réacteur spécifié par unit_name
-    if len(df_unit) == 0:
-        print(f"Aucune donnée pour '{unit_name}'")
-        return # Si aucune donnée n'est trouvée pour le réacteur spécifié, on affiche un message et on quitte la fonction.
-
     if year_min:
         df_unit = df_unit[df_unit["outage_begin_dt (UTC)"].dt.year >= year_min]
     if year_max:
         df_unit = df_unit[df_unit["outage_begin_dt (UTC)"].dt.year <= year_max] 
+
+    if len(df_unit) == 0:
+        print(f"Aucune donnée pour '{unit_name}'")
+        return # Si aucune donnée n'est trouvée pour le réacteur et les années choisis, on affiche un message et on quitte la fonction.
 
     df_unit["duration"] = (
         df_unit["outage_end_dt (UTC)"] - df_unit["outage_begin_dt (UTC)"]
@@ -125,6 +126,10 @@ def plot_site(df, site_name, year_min=None, year_max=None):
         df_site = df_site[df_site["outage_begin_dt (UTC)"].dt.year >= year_min]
     if year_max:
         df_site = df_site[df_site["outage_begin_dt (UTC)"].dt.year <= year_max]
+
+    if len(df_site) == 0:
+        print(f"Aucune donnée pour le site '{site_name}'")
+        return # Même chose que dans l'autre fonction
 
     df_site["duration"] = (
         df_site["outage_end_dt (UTC)"] - df_site["outage_begin_dt (UTC)"]

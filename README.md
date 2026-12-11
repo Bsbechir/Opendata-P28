@@ -36,14 +36,14 @@ Obligation Miroir : En vertu du règlement REMIT, toute indisponibilité de prod
 
 **Fichier** : `output/indisponibilites_nucleaire_final.csv`
 
-**Ordre de grandeur** : environ 17 000 déclarations, 59 réacteurs, 2 sources (xlsx pour 2015-2025, API RTE à partir de 2026). Le nombre final change quand on relance les scripts avec de nouvelles données.
+**Ordre de grandeur** : environ 16 000 déclarations (une ligne par déclaration), 59 réacteurs, 2 sources (xlsx pour 2015-2025, API RTE à partir de 2026). Le nombre final change quand on relance les scripts avec de nouvelles données.
 
 Voici la description des colonnes présentes sur le CSV :
 
 | Colonne | Description | Exemple |
 |---|---|---|
 | `publication_id` | Identifiant unique de l'événement | `-EDF-05470-...` |
-| `version` | Numéro de version | `2` |
+| `version` | Numéro de la dernière version publiée | `2` |
 | `publication_dt (UTC)` | Date de publication | `2024-01-15 08:30:00+00:00` |
 | `outage_begin_dt (UTC)` | Début de l'arrêt | `2024-02-01 00:00:00+00:00` |
 | `outage_end_dt (UTC)` | Fin prévue | `2024-05-15 00:00:00+00:00` |
@@ -56,14 +56,27 @@ Voici la description des colonnes présentes sur le CSV :
 | `creation_dt (UTC)` | Date de création du document | `2024-01-10 ...` |
 | `outage_type` | Type d'arrêt | `planned` ou `fortuitous` |
 | `outage_cause` | Cause (si dispo) | `Maintenance prévue` |
-| `outage_status` | Statut | `Actif`, `Inactif`, `Annulé` |
+| `outage_status` | Statut (voir ci-dessous) | `Actif`, `Inactif`, `Annulé`, `DISMISSED` |
+
+**Choix de la version** : RTE publie une nouvelle version à chaque modification d'une déclaration. On garde seulement la dernière : la version la plus haute, puis la publication la plus récente, puis l'API avant les xlsx. Les versions d'une même déclaration sont regroupées avec le numéro placé après le `T` dans `publication_id`, qui est le même dans les xlsx et dans l'API.
+
+**Sens des statuts** :
+
+| Statut | Sens | L'arrêt compte ? |
+|---|---|---|
+| `Actif` | Arrêt prévu, en cours ou passé | Oui |
+| `Inactif` | Arrêt terminé : il a bien eu lieu | Oui |
+| `Annulé` | Arrêt annulé | Non |
+| `DISMISSED` | Déclaration rejetée (source API) | Non |
+
+Les arrêts annulés ou rejetés restent dans le CSV avec leur statut : il faut les enlever avant de calculer une disponibilité.
 
 ### Limites connues de nos sources
 
-- La déduplication cross-source reste approximative : on compare surtout le réacteur, le jour de début et le type d'arrêt
 - Période : janvier 2015 à aujourd'hui (xlsx jusqu'à fin 2025, puis API)
 - Le statut `DISMISSED` (source RTE API) n'est pas traduit en français
-- Le CSV garde toutes les versions de chaque déclaration. Dans `publication_id`, la fin `_002`, `_003`... correspond à la version : pour avoir l'état le plus récent d'un arrêt, il faut retirer ce suffixe (et le préfixe `EC` des lignes venant de l'API) puis garder la version la plus haute
+- Le CSV ne garde pas l'historique des versions : on ne voit pas comment les dates d'un arrêt ont changé au fil des publications
+- Correction de décembre 2026 : les CSV générés avant gardaient souvent la première version d'un arrêt au lieu de la dernière, avec des dates parfois dépassées
 - L'API RTE renvoie au plus 1000 déclarations par appel : `download_rte_unavailability.py` découpe donc chaque mois en blocs de 7 jours
 
 ## Prérequis techniques
@@ -217,7 +230,7 @@ python3 scripts/outages/main_incremental_programs.py --all
 **Source** : API RTE **Actual Generation**, ressource `actual_generations_per_unit` (production nette injectée, au pas horaire, par groupe de production). On garde uniquement les groupes nucléaires.
 
 **Méthode** : on reprend la démarche des indisponibilités, avec trois scripts dans `scripts/production/` :
-1. `download_rte_production.py` télécharge la production mois par mois, en blocs de 7 jours (RTE refuse plus de 7 jours par appel), et écrit le CSV brut `scripts/production/production_nucleaire_rte.csv` (environ 6 millions de lignes, 500 Mo, non versionné).
+1. `download_rte_production.py` télécharge la production mois par mois, en blocs de 7 jours (RTE refuse plus de 7 jours par appel), et écrit le CSV brut `scripts/production/production_nucleaire_rte.csv` (environ 6 millions de lignes, 500 Mo, non versionné). Il écrit d'abord dans un fichier `.tmp`, pour garder l'ancien CSV si le téléchargement est coupé.
 2. `generate_csv_production.py` nettoie ce CSV : dates en UTC au pas horaire, noms RTE rapprochés des 59 noms du CSV des indisponibilités, valeurs aberrantes retirées, une valeur par réacteur et par heure.
 3. `update_production.py` vérifie les prérequis et lance les deux scripts dans l'ordre.
 
@@ -232,9 +245,10 @@ python3 scripts/outages/main_incremental_programs.py --all
 
 > **Attention** : `production_nucleaire.csv` dépasse la taille autorisée par GitHub (100 Mo). Il n'est pas versionné : il faut le régénérer avec `update_production.py`.
 
-**Contrôle de cohérence** : `controle_coherence.py` calcule pour chaque réacteur et chaque heure la puissance disponible déclarée (minimum des arrêts en cours, sinon la puissance nominale) et repère deux types d'écarts d'au moins 3 h de suite :
+**Contrôle de cohérence** : `controle_coherence.py` calcule pour chaque réacteur et chaque heure la puissance disponible déclarée (minimum des arrêts en cours, sinon la puissance nominale) et repère trois types d'écarts d'au moins 3 h de suite :
 - `arret_complet_mais_production` : arrêt complet déclaré mais production supérieure à 50 MW ;
-- `production_au_dessus_dispo` : production supérieure à la dispo déclarée + 30 MW.
+- `production_au_dessus_dispo` : baisse de puissance déclarée mais production supérieure à la dispo + 30 MW ;
+- `production_au_dessus_nominal` : aucune baisse déclarée et production supérieure à la puissance nominale + 30 MW. Ce n'est pas une erreur de déclaration, un réacteur peut dépasser un peu sa puissance nominale.
 
 ### Limites connues de la production
 

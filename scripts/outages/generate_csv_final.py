@@ -170,6 +170,13 @@ df_final["outage_type"] = df_final["outage_type"].replace({
 })
 print(f"Types d'arrêt : {df_final['outage_type'].unique().tolist()}")
 
+df_final["outage_cause"] = df_final["outage_cause"].replace({
+    "Maintenance Prévue": "Maintenance prévue",
+    "FAILURE":            "Défaillance",
+    "SHUTDOWN":           "Arrêt",
+}) # La même cause ne s'écrit pas pareil dans les xlsx et dans l'API, on garde une seule écriture
+print(f"Causes d'arrêt : {df_final['outage_cause'].unique().tolist()}")
+
 df_final["production_source"] = "nuclear"
 df_final["map_code"]          = "FR"
 
@@ -179,28 +186,21 @@ df_final["producer_name"] = df_final["producer_name"].str.strip().str.strip('"')
 for col in ["publication_dt (UTC)", "outage_begin_dt (UTC)", "outage_end_dt (UTC)", "creation_dt (UTC)"]:
     df_final[col] = pd.to_datetime(df_final[col], utc=True, errors="coerce")
 
-#On trie les données déjà vues : même publication et même version
-df_final = df_final.sort_values(["publication_id", "version"], ascending=[True, False])
-df_final = df_final.drop_duplicates(subset=["publication_id", "version"], keep="first") #On garde la ligne avec la version la plus récente
+# RTE publie une nouvelle version à chaque modification d'une déclaration : on ne garde que la dernière
+# L'identifiant ne s'écrit pas pareil selon la source (-EDF-05470-EDF-T-00071054_012 dans les xlsx, EC-EDF-05470-EDF-T-00071054 avec l'API)
+# On utilise donc le numéro placé après le T, qui est le même partout (expression régulière suggérée par l'IA)
+df_final["_num_declaration"] = df_final["publication_id"].str.extract(r"T[-_](\d+)")[0]
+df_final["_num_declaration"] = df_final["_num_declaration"].fillna(df_final["publication_id"]) # Si RTE change un jour le format, on garde l'identifiant entier pour ne pas fusionner des arrêts différents
+df_final["version"] = df_final["version"].astype(int) # Pour trier en nombres : la version 10 vient après la 9
 
-# Parfois le même arrêt est présent dans les deux sources (xlsx et API)
-# On choisit de garder RTE xlsx en premier car c'est la source la plus lisible ici
+# Ordre de priorité : version la plus haute, puis publication la plus récente, puis API avant xlsx
+df_final["_source_rank"] = df_final["source"].map({"RTE": 0, "RTE_API": 1})
+df_final = df_final.sort_values(["_num_declaration", "version", "publication_dt (UTC)", "_source_rank"])
+nb_avant = len(df_final)
+df_final = df_final.drop_duplicates(subset=["_num_declaration"], keep="last") # Si la dernière version est annulée, on la garde avec son statut : il ne faut pas revenir à l'ancienne
+print(f"Anciennes versions retirées : {nb_avant} → {len(df_final)} ({nb_avant - len(df_final)} lignes)")
 
-#Les commandes suivantes ont été suggérées par l'IA pour créer des clés de déduplication basées sur le nom de l'unité de production, la date de début de l'arrêt et le type d'arrêt. En attribuant une priorité (RTE xlsx > RTE API ) et en triant les données en conséquence, on peut ensuite supprimer les doublons en ne gardant que la ligne la plus prioritaire pour chaque arrêt.
-df_final["_dedup_key"] = (
-    df_final["unit_name"].str.upper().str.strip() + "|" +
-    pd.to_datetime(df_final["outage_begin_dt (UTC)"], utc=True).dt.strftime("%Y-%m-%d") + "|" +
-    df_final["outage_type"].str.lower().str.strip()
-) # On crée une clé de déduplication en combinant le nom de l'unité de production, la date de début de l'arrêt et le type d'arrêt. Cela nous permet d'identifier les lignes qui correspondent au même arrêt, même si elles proviennent de sources différentes ou ont des formats légèrement différents (arrêts prévus ou imprévus).
-
-source_priority = {"RTE": 0, "RTE_API": 1}
-df_final["_source_rank"] = df_final["source"].map(source_priority).fillna(3) 
-# On attribue une priorité à chaque source de données en créant une nouvelle colonne "_source_rank". Si une source n'est pas reconnue, elle reçoit une priorité de 3
-before_cross = len(df_final)
-df_final = df_final.drop_duplicates(subset=["_dedup_key"], keep="first")# On supprime les doublons en ne gardant que la ligne avec la source la plus prioritaire pour chaque clé de déduplication
-print(f"Dédup cross-source : {before_cross} → {len(df_final)} ({before_cross - len(df_final)} doublons retirés)")
-
-df_final = df_final.drop(columns=["_dedup_key", "_source_rank","source"]) # On supprime les colonnes temporaires utilisées pour la déduplication (dont la source)
+df_final = df_final.drop(columns=["_num_declaration", "_source_rank", "source"]) # On supprime les colonnes qui servaient seulement au tri
 df_final = df_final.sort_values("outage_begin_dt (UTC)").reset_index(drop=True)
 print(f"Après déduplication : {len(df_final)} lignes")
 print(f"Réacteurs distincts : {df_final['unit_name'].nunique()}")

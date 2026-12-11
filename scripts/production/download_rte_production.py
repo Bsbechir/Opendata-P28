@@ -40,9 +40,11 @@ annee_debut = 2015
 annee_fin = datetime.now().year # On va jusqu'à l'année en cours
 nb_jours_bloc = 7 # RTE refuse plus de 7 jours par appel (erreur ACTUALGEN_PERUNIT_F03), on découpe donc chaque mois en blocs de 7 jours
 paris = ZoneInfo("Europe/Paris") # RTE découpe les journées en heure de Paris : avec des dates à 00:00 UTC (01:00 à Paris), il sautait le premier jour de chaque bloc
+delai_max = 60 # secondes : si RTE ne répond pas, on s'arrête au lieu d'attendre sans fin
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 fichier_csv = os.path.join(SCRIPT_DIR, "production_nucleaire_rte.csv")
+fichier_tmp = fichier_csv + ".tmp" # On écrit d'abord ici : si le téléchargement est coupé, l'ancien CSV n'est pas perdu
 
 def get_proxy_config():
     """
@@ -70,7 +72,8 @@ def get_token():
     r = requests.post(
         f"{url_base}/token/oauth/",
         headers={"Authorization": f"Basic {credentials}"},
-        proxies=proxies ) # Requête POST pour obtenir le token d'accès, comme au S6.
+        proxies=proxies,
+        timeout=delai_max ) # Requête POST pour obtenir le token d'accès, comme au S6.
     if r.status_code != 200:
         print(f"Erreur token: {r.status_code} {r.text}") #La requête n'est pas acceptée
         return None
@@ -87,11 +90,11 @@ def download_block(token, debut, fin):
         "start_date": debut.isoformat(),
         "end_date": fin.isoformat(), # Dates en heure de Paris avec le décalage, ex: 2026-11-01T00:00:00+01:00
     }
-    r = requests.get(url_api, headers=headers, params=params, proxies=proxies)
+    r = requests.get(url_api, headers=headers, params=params, proxies=proxies, timeout=delai_max)
 
     if r.status_code == 500: # RTE renvoie parfois une erreur 500 passagère, on attend un peu et on réessaie une seule fois
         time.sleep(10)
-        r = requests.get(url_api, headers=headers, params=params, proxies=proxies)
+        r = requests.get(url_api, headers=headers, params=params, proxies=proxies, timeout=delai_max)
 
     if r.status_code in [200, 206]: # 206 est une réponse partielle mais valide
         data = r.json()
@@ -159,7 +162,7 @@ def main():
     token = get_token()
     if not token: #Pas d'autorisation pour obtenir le token, on ne peut pas continuer
         print("Impossible d'obtenir le token. Veuillez vérifiez vos identifiants.")
-        return
+        sys.exit(1) # Code d'erreur : le script de mise à jour s'arrête au lieu de continuer avec l'ancien CSV
 
     print("Token OK\n")
 
@@ -168,8 +171,8 @@ def main():
     total_valeurs = 0
     maintenant = datetime.now(paris)
 
-    # Contrairement au S6, on ne garde pas tout en mémoire (environ 5 millions de valeurs) : on écrit dans le CSV à la fin de chaque mois
-    with open(fichier_csv, "w", newline="", encoding="utf-8") as f:
+    # Contrairement au S6, on ne garde pas tout en mémoire (environ 5 millions de valeurs) : on écrit dans le fichier temporaire à la fin de chaque mois
+    with open(fichier_tmp, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(["nom_rte", "eic_code", "start_date", "end_date", "value"])
 
@@ -187,11 +190,11 @@ def main():
                     token = get_token() # Si le token a expiré, on tente de le renouveler une fois.
                     if not token:
                         print("ERREUR: impossible de renouveler le token")
-                        return
+                        sys.exit(1) # L'ancien CSV est gardé
                     result = download_month(token, year, month)
                     if result == "TOKEN_EXPIRED":
                         print("ERREUR persistante")
-                        continue # On passe au mois suivant
+                        sys.exit(1) # On s'arrête : il manquerait un mois dans le CSV
 
                 nuclear = filter_nuclear(result)
                 total_brut += len(result)
@@ -201,7 +204,7 @@ def main():
                 for u in nuclear:
                     for v in u.get("values", []):
                         rows.append(extract_row(u, v)) # Une ligne par valeur horaire
-                writer.writerows(rows) # On écrit le mois d'un coup dans le CSV
+                writer.writerows(rows) # On écrit le mois d'un coup
                 total_valeurs += len(rows)
 
                 print(f"{len(result)} groupes -> {len(nuclear)} nucleaires, {len(rows)} valeurs")
@@ -212,10 +215,12 @@ def main():
     print("---")
 
     if total_valeurs > 0:
+        os.replace(fichier_tmp, fichier_csv) # Tout est téléchargé, le nouveau fichier prend la place de l'ancien
         print(f"\nCSV exporte: {fichier_csv}")
         print(f"Nombre de lignes: {total_valeurs}")
     else:
         print("\nAucune donnée n'a été récupérée.")
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()
